@@ -389,6 +389,7 @@
   }
   window.addEventListener('error', e => showDebug((e.error && e.error.stack) || e.message || String(e)));
   window.addEventListener('unhandledrejection', e => showDebug((e.reason && (e.reason.stack || e.reason.message)) || String(e.reason)));
+  window.showDebug = showDebug;
 })();
 </script>
 <script>
@@ -869,9 +870,16 @@
       $('statusLine').textContent = 'Make a video with Download video first — it will match what you last generated.';
       return;
     }
-    const ext = state.lastVideoBlob.type.includes('webm') ? 'webm' : 'mp4';
-    const file = new File([state.lastVideoBlob], 'greeting-card.' + ext, {type: state.lastVideoBlob.type});
-    if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
+    // Our recorder always produces a WebM container. The blob's raw type string can carry
+    // codec parameters (e.g. "video/webm;codecs=vp9,opus") — some Android share sheets
+    // fail to match that against any app's accepted type and silently reject the share,
+    // which surfaces as a generic "cancelled" error even though the user did nothing wrong.
+    // A plain "video/webm" is what apps actually register to accept, so use that instead.
+    const shareType = 'video/webm';
+    const file = new File([state.lastVideoBlob], 'greeting-card.webm', {type: shareType});
+
+    const canShareFiles = navigator.share && navigator.canShare && navigator.canShare({files:[file]});
+    if(canShareFiles){
       try{
         await navigator.share({
           files:[file],
@@ -879,17 +887,25 @@
           text: state.proverb || ''
         });
         $('statusLine').textContent = 'Shared!';
+        return;
       }catch(err){
-        if(err.name !== 'AbortError') $('statusLine').textContent = 'Share cancelled or failed.';
+        if(err.name === 'AbortError'){
+          $('statusLine').textContent = 'Share cancelled.';
+          return;
+        }
+        window.showDebug(err.name + ': ' + err.message);
+        $('statusLine').textContent = "Couldn't open the share sheet for the video (" + err.name + "). Downloading it instead — you can attach it manually.";
       }
     } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(state.lastVideoBlob);
-      a.download = 'greeting-card.' + ext;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      $('statusLine').textContent = "Sharing isn't supported here, so the video downloaded instead — attach it in your social app.";
+      $('statusLine').textContent = "This browser can't share video files directly, so it's downloading instead — attach it manually.";
     }
+
+    // Fallback: download so the person always ends up with the file either way.
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = 'greeting-card.webm';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   });
 
 })();
